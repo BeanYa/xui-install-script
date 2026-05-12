@@ -71,6 +71,27 @@ test_certificate_discovery_uses_acme_sh_ecc_layout() {
   assert_contains "$out" "-key $TMP_DIR/root/.acme.sh/acme.example.com_ecc/acme.example.com.key"
 }
 
+test_reuse_domain_uses_different_certificate_domain() {
+  mkdir -p "$TMP_DIR/etc/letsencrypt/live/reuse.example.com"
+  touch "$TMP_DIR/etc/letsencrypt/live/reuse.example.com/fullchain.pem"
+  touch "$TMP_DIR/etc/letsencrypt/live/reuse.example.com/privkey.pem"
+
+  local out
+  out="$("$SCRIPT" --dry-run --no-install \
+    --user admin \
+    --pwd secret \
+    --port 11443 \
+    --web-base-path /panel/ \
+    --domain panel.example.com \
+    --reuse-domain reuse.example.com \
+    --cert-search-root "$TMP_DIR")"
+
+  assert_contains "$out" "Reusing certificate for reuse.example.com"
+  assert_contains "$out" "Panel URL: https://panel.example.com:11443/panel/"
+  assert_contains "$out" "-cert $TMP_DIR/etc/letsencrypt/live/reuse.example.com/fullchain.pem"
+  assert_contains "$out" "-key $TMP_DIR/etc/letsencrypt/live/reuse.example.com/privkey.pem"
+}
+
 test_dry_run_renders_install_command_when_enabled() {
   local out
   out="$("$SCRIPT" --dry-run \
@@ -114,6 +135,7 @@ main() {
   test_dry_run_renders_install_and_setting_commands
   test_certificate_discovery_uses_letsencrypt_layout
   test_certificate_discovery_uses_acme_sh_ecc_layout
+  test_reuse_domain_uses_different_certificate_domain
   test_dry_run_renders_install_command_when_enabled
   test_dry_run_renders_api_token_when_supplied
   test_dry_run_rejects_invalid_web_base_path

@@ -9,6 +9,7 @@ PASSWORD=""
 PANEL_PORT=""
 WEB_BASE_PATH=""
 DOMAIN=""
+REUSE_DOMAIN=""
 API_TOKEN=""
 INSTALL_URL="$DEFAULT_INSTALL_URL"
 CERT_SEARCH_ROOT=""
@@ -25,7 +26,8 @@ Options:
   --pwd PASS                Panel password.
   --port PORT               Panel HTTPS port.
   --web-base-path PATH      3x-ui web base path. Must start and end with "/", for example /panel/.
-  --domain DOMAIN           Domain used for existing certificate discovery.
+  --domain DOMAIN           Domain used for the panel access URL.
+  --reuse-domain DOMAIN     Optional domain used for certificate discovery. Defaults to --domain.
   --api-token TOKEN         Optional 3x-ui API token to set when supported by the installed binary.
   --install-url URL         Override the official 3x-ui install.sh URL.
   --cert-search-root DIR    Prefix for certificate discovery. Mainly useful for tests.
@@ -158,6 +160,11 @@ parse_args() {
         DOMAIN="$2"
         shift 2
         ;;
+      --reuse-domain)
+        [[ $# -ge 2 ]] || die "$1 requires a value"
+        REUSE_DOMAIN="$2"
+        shift 2
+        ;;
       --api-token|--apikey|--api-key)
         [[ $# -ge 2 ]] || die "$1 requires a value"
         API_TOKEN="$2"
@@ -203,6 +210,11 @@ validate_args() {
   (( PANEL_PORT >= 1 && PANEL_PORT <= 65535 )) || die "port must be between 1 and 65535"
   [[ "$WEB_BASE_PATH" == /*/ ]] || die "web base path must start and end with /"
   [[ "$DOMAIN" != *"/"* ]] || die "domain must not include protocol or path"
+  if [[ -n "$REUSE_DOMAIN" ]]; then
+    [[ "$REUSE_DOMAIN" != *"/"* ]] || die "reuse domain must not include protocol or path"
+  else
+    REUSE_DOMAIN="$DOMAIN"
+  fi
 }
 
 apply_settings() {
@@ -215,13 +227,13 @@ apply_settings() {
   )
 
   local pair cert key
-  if pair="$(find_certificate_pair "$DOMAIN")"; then
+  if pair="$(find_certificate_pair "$REUSE_DOMAIN")"; then
     cert="${pair%%|*}"
     key="${pair#*|}"
-    log "Reusing certificate for $DOMAIN"
+    log "Reusing certificate for $REUSE_DOMAIN"
     args+=(-cert "$cert" -key "$key")
   else
-    log "No reusable certificate found for $DOMAIN; SSL certificate settings will not be changed."
+    log "No reusable certificate found for $REUSE_DOMAIN; SSL certificate settings will not be changed."
   fi
 
   if [[ -n "$API_TOKEN" ]]; then

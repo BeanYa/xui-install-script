@@ -7,7 +7,7 @@ It can:
 - run the official 3x-ui install script;
 - set panel username, password, port, and web base path;
 - optionally set an API token when supported by the installed 3x-ui binary;
-- scan common Let's Encrypt and acme.sh certificate locations and reuse an existing certificate for the given domain;
+- scan common Let's Encrypt and acme.sh certificate locations and reuse an existing certificate for the given domain, or for a separate `--reuse-domain`;
 - run in `--dry-run` mode so you can inspect the commands before changing a server.
 
 The script does not request or renew certificates. It only reuses certificates that already exist on the server.
@@ -61,6 +61,18 @@ bash install-3x-ui.sh \
   --api-token 'replace-with-api-token'
 ```
 
+Reuse a certificate from a different domain while exposing the panel on another domain:
+
+```bash
+bash install-3x-ui.sh \
+  --user admin \
+  --pwd 'change-this-password' \
+  --port 11443 \
+  --web-base-path /panel/ \
+  --domain panel.example.com \
+  --reuse-domain cert-source.example.com
+```
+
 ## Options
 
 | Option | Required | Description |
@@ -69,7 +81,8 @@ bash install-3x-ui.sh \
 | `--pwd`, `--password` | Yes | 3x-ui panel password. Quote it in your shell. |
 | `--port` | Yes | Panel port, from `1` to `65535`. |
 | `--web-base-path`, `--base-path` | Yes | Web base path. It must start and end with `/`, for example `/panel/`. |
-| `--domain` | Yes | Domain used for panel URL and certificate discovery. Do not include `https://` or a path. |
+| `--domain` | Yes | Domain used for the panel access URL. Do not include `https://` or a path. |
+| `--reuse-domain` | No | Domain used for certificate discovery. Defaults to `--domain`. Useful when reusing a wildcard or another existing certificate. |
 | `--api-token`, `--apikey`, `--api-key` | No | API token passed to `x-ui setting -apiToken ...` when the installed binary supports it. |
 | `--install-url` | No | Override the upstream 3x-ui install script URL. |
 | `--cert-search-root` | No | Prefix certificate discovery paths. Mostly useful for tests. |
@@ -79,7 +92,7 @@ bash install-3x-ui.sh \
 
 ## Certificate Discovery
 
-For `--domain panel.example.com`, the script checks these certificate layouts in order:
+For `--domain panel.example.com`, the script checks these certificate layouts in order. If `--reuse-domain cert-source.example.com` is provided, it checks the same layouts with `cert-source.example.com` instead.
 
 ```text
 /etc/letsencrypt/live/panel.example.com/fullchain.pem
