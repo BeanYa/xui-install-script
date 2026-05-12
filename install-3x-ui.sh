@@ -9,7 +9,8 @@ PASSWORD=""
 PANEL_PORT=""
 WEB_BASE_PATH=""
 DOMAIN=""
-REUSE_DOMAIN=""
+REUSE_DOMAIN=0
+CERT_DOMAIN=""
 API_TOKEN=""
 INSTALL_URL="$DEFAULT_INSTALL_URL"
 CERT_SEARCH_ROOT=""
@@ -26,8 +27,8 @@ Options:
   --pwd PASS                Panel password.
   --port PORT               Panel HTTPS port.
   --web-base-path PATH      3x-ui web base path. Must start and end with "/", for example /panel/.
-  --domain DOMAIN           Domain used for the panel access URL.
-  --reuse-domain DOMAIN     Optional domain used for certificate discovery. Defaults to --domain.
+  --domain DOMAIN           Domain used for the panel access URL unless --reuse-domain finds a certificate domain.
+  --reuse-domain            Reuse the first certificate found in common paths and use its domain for panel settings.
   --api-token TOKEN         Optional 3x-ui API token to set when supported by the installed binary.
   --install-url URL         Override the official 3x-ui install.sh URL.
   --cert-search-root DIR    Prefix for certificate discovery. Mainly useful for tests.
@@ -104,6 +105,61 @@ file_pair_exists() {
   [[ -f "$1" && -f "$2" ]]
 }
 
+domain_from_letsencrypt_path() {
+  local path="$1"
+  local domain
+  domain="$(basename "$(dirname "$path")")"
+  domain="${domain%-0001}"
+  printf '%s' "$domain"
+}
+
+domain_from_acme_path() {
+  local path="$1"
+  local domain
+  domain="$(basename "$(dirname "$path")")"
+  domain="${domain%_ecc}"
+  printf '%s' "$domain"
+}
+
+find_first_certificate_pair() {
+  local root
+  root="$(normalize_root_path "$CERT_SEARCH_ROOT")"
+
+  local live_root="${root}/etc/letsencrypt/live"
+  local cert key domain
+  if [[ -d "$live_root" ]]; then
+    while IFS= read -r -d '' cert; do
+      key="$(dirname "$cert")/privkey.pem"
+      if file_pair_exists "$cert" "$key"; then
+        domain="$(domain_from_letsencrypt_path "$cert")"
+        printf '%s|%s|%s' "$domain" "$cert" "$key"
+        return 0
+      fi
+    done < <(find "$live_root" -mindepth 2 -maxdepth 2 -type f -name fullchain.pem -print0 2>/dev/null | sort -z)
+  fi
+
+  local acme_roots=("${root}/root/.acme.sh")
+  if [[ -n "${HOME:-}" ]]; then
+    acme_roots+=("$HOME/.acme.sh")
+  fi
+
+  local acme_root
+  for acme_root in "${acme_roots[@]}"; do
+    if [[ -d "$acme_root" ]]; then
+      while IFS= read -r -d '' cert; do
+        domain="$(domain_from_acme_path "$cert")"
+        key="$(dirname "$cert")/$domain.key"
+        if file_pair_exists "$cert" "$key"; then
+          printf '%s|%s|%s' "$domain" "$cert" "$key"
+          return 0
+        fi
+      done < <(find "$acme_root" -mindepth 2 -maxdepth 2 -type f -name fullchain.cer -print0 2>/dev/null | sort -z)
+    fi
+  done
+
+  return 1
+}
+
 find_certificate_pair() {
   local domain="$1"
   local cert key
@@ -161,9 +217,8 @@ parse_args() {
         shift 2
         ;;
       --reuse-domain)
-        [[ $# -ge 2 ]] || die "$1 requires a value"
-        REUSE_DOMAIN="$2"
-        shift 2
+        REUSE_DOMAIN=1
+        shift
         ;;
       --api-token|--apikey|--api-key)
         [[ $# -ge 2 ]] || die "$1 requires a value"
@@ -210,11 +265,24 @@ validate_args() {
   (( PANEL_PORT >= 1 && PANEL_PORT <= 65535 )) || die "port must be between 1 and 65535"
   [[ "$WEB_BASE_PATH" == /*/ ]] || die "web base path must start and end with /"
   [[ "$DOMAIN" != *"/"* ]] || die "domain must not include protocol or path"
-  if [[ -n "$REUSE_DOMAIN" ]]; then
-    [[ "$REUSE_DOMAIN" != *"/"* ]] || die "reuse domain must not include protocol or path"
-  else
-    REUSE_DOMAIN="$DOMAIN"
+}
+
+resolve_certificate() {
+  local pair
+  if [[ "$REUSE_DOMAIN" -eq 1 ]]; then
+    if pair="$(find_first_certificate_pair)"; then
+      printf '%s' "$pair"
+      return 0
+    fi
+    return 1
   fi
+
+  if pair="$(find_certificate_pair "$DOMAIN")"; then
+    printf '%s|%s' "$DOMAIN" "$pair"
+    return 0
+  fi
+
+  return 1
 }
 
 apply_settings() {
@@ -227,13 +295,17 @@ apply_settings() {
   )
 
   local pair cert key
-  if pair="$(find_certificate_pair "$REUSE_DOMAIN")"; then
+  if pair="$(resolve_certificate)"; then
+    CERT_DOMAIN="${pair%%|*}"
+    pair="${pair#*|}"
     cert="${pair%%|*}"
     key="${pair#*|}"
-    log "Reusing certificate for $REUSE_DOMAIN"
+    DOMAIN="$CERT_DOMAIN"
+    log "Reusing certificate for $CERT_DOMAIN"
     args+=(-cert "$cert" -key "$key")
   else
-    log "No reusable certificate found for $REUSE_DOMAIN; SSL certificate settings will not be changed."
+    CERT_DOMAIN="$DOMAIN"
+    log "No reusable certificate found for $CERT_DOMAIN; SSL certificate settings will not be changed."
   fi
 
   if [[ -n "$API_TOKEN" ]]; then
